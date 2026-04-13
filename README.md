@@ -1,302 +1,207 @@
-# Starlet Workshop — Example
+# 🌍 StarMap Workshop — Watershed Crop Analysis
+### Riverside County Agricultural GIS Pipeline
 
-This project demonstrates a minimal pipeline for:
-
-1. Preparing geospatial data  
-2. Building vector tiles with Starlet  
-3. Serving and visualizing them in a browser  
-
-Everything runs using **just Python scripts** — no Jupyter notebook required.
+> **Competition Submission** — Darshil Shukla, Kevin Johnson, Sujith Shen  
+> StarMap Workshop | UC Riverside | April 2026
 
 ---
 
-## Requirements
+## 📋 Overview
 
-- Python 3.10+  
-- Install dependencies:
+This project builds an end-to-end geospatial data pipeline to analyze and visualize **crop production across Riverside County watersheds**. Using GeoPandas for spatial processing and the [Starlet](https://github.com/tarlaun/starmap_workshop_tutorial) package to generate vector tiles (MVT), we produced three interactive browser-based maps — one for each competition task.
+
+---
+
+## 🗺️ What We Built
+
+### Task 1 — Total Crop Area (Gradient Visualization)
+> `task1.html` served at port `8765`
+
+- Calculates total crop acreage per watershed via spatial intersection
+- Gradient coloring: light yellow (low) → dark blue (high)
+- **COLORADO** watershed leads with ~82,000 crop acres
+- Layer toggles: Crop Area Fill | Watershed Boundaries | Watershed Labels
+
+### Task 2 — Crop Diversity (Categorical Visualization)
+> `task2.html` served at port `8766`
+
+- 16,000+ individual crop polygons clipped to watershed boundaries
+- Color-coded by `class_name` (10 distinct crop classes)
+- Hover tooltip shows granular `subclass_name` (e.g. "Avocados", "Dates", "Alfalfa")
+- **Per-class toggle switches** — isolate or hide any crop type interactively
+- 36 unique subclasses identified across the county
+
+### Task 3 — Dominant Crop per Watershed (Watershed-Level Insight)
+> `task3.html` served at port `8767`
+
+- Spatial join + area aggregation to find the top crop by acreage in each watershed
+- Each watershed polygon colored by its dominant crop
+- Key findings: COLORADO → Pasture, WHITEWATER → Truck/Nursery/Berry, SAN JACINTO VALLEY → Grain & Hay, most others → Citrus & Subtropical
+- Layer toggles: Crop Fill | Watershed Boundaries | Watershed Labels (name + dominant crop)
+
+---
+
+## 📦 Datasets
+
+| Dataset | Features | Key Fields |
+|---|---|---|
+| `riverside_watersheds_data.geojson` | 25 watersheds | `watershed_name`, `regional_basin`, `watershed_acres` |
+| `riverside_crops_data.geojson` | 16,110 crop polygons | `class_name`, `subclass_name`, `acres` |
+
+**Crop classes (10):** Citrus & Subtropical, Truck/Nursery/Berry, Idle, Pasture, Vineyards, Unclassified Fallow, Grain & Hay, Field Crops, Deciduous Fruits & Nuts, Young Perennial Fruits & Nuts
+
+---
+
+## 🛠️ Tech Stack
+
+| Tool | Purpose |
+|---|---|
+| **GeoPandas** | Spatial joins, overlay, area computation |
+| **Starlet** | MVT vector tile pyramid generation |
+| **Flask** | Local tile server |
+| **MapLibre GL JS** | Browser-based interactive map rendering |
+| **Python 3.10+** | All scripting |
+
+---
+
+## 🚀 How to Replicate
+
+### 1. Clone & Install Dependencies
 
 ```bash
-pip install starlet
+git clone https://github.com/YOUR_USERNAME/starmap-watershed-competition
+cd starmap-watershed-competition
+
+pip3 install geopandas starlet flask
 ```
 
-- Access to a free LLM (we assume Gemini for this workshop)
+### 2. Add the Source Datasets
 
----
+Place both GeoJSON files in the project root:
+```
+riverside_watersheds_data.geojson
+riverside_crops_data.geojson
+```
 
-## Step 1 — Dataset Composition and Preparation
+### 3. Run the Data Prep Script
 
-To generate a script that combines:
-- Riverside_Parks.geojson
-- Riverside_VegetationTypes.geojson
-
-Send the prompt in [prompt_data_comp.txt](prompt_data_comp.txt) to your LLM.  
-It should return a script similar to [data_comp.py](data_comp.py).
-
-Then run:
+This generates all three output GeoJSONs from the raw data:
 
 ```bash
-python3 data_comp.py \
-  Riverside_Parks.geojson \
-  Riverside_VegetationTypes.geojson \
-  Riverside_Parks_DominantVegetation.geojson
+python3 prep.py riverside_watersheds_data.geojson riverside_crops_data.geojson
 ```
 
-### What this does:
-- Computes dominant vegetation per park  
-- Outputs a clean GeoJSON  
-- Adds a `dominant_vegetation` attribute  
+**Outputs:**
+- `task1_total_crop_area.geojson` — 25 watersheds with `total_crop_acres` and `crop_intensity` (0–1 normalized)
+- `task2_crop_diversity.geojson` — 16,172 crop polygons with `class_name`, `subclass_name`, `crop_area`
+- `task3_dominant_crop.geojson` — 25 watersheds with `dominant_crop` and `dominant_acres`
 
----
+### 4. Build Tiles & Serve (3 Terminals)
 
-## Step 2 — Build Tiles + Serve Map Using Starlet
-
-Run:
+Open three terminal tabs and run one command in each:
 
 ```bash
-python serve_map.py Riverside_Parks_DominantVegetation.geojson Parks_DominantVeg
+# Terminal 1 — Task 1: Total Crop Area
+python3 serve_map.py task1_total_crop_area.geojson Task1_CropArea 8765 task1.html
+
+# Terminal 2 — Task 2: Crop Diversity
+python3 serve_map.py task2_crop_diversity.geojson Task2_Diversity 8766 task2.html
+
+# Terminal 3 — Task 3: Dominant Crop
+python3 serve_map.py task3_dominant_crop.geojson Task3_Dominant 8767 task3.html
 ```
 
-### This script will:
-1. Build a vector tile pyramid using Starlet  
-2. Start a local Flask server  
-3. Open the map automatically in your browser  
+### 5. Open in Browser
+
+| Task | URL |
+|---|---|
+| Task 1 — Total Crop Area | http://127.0.0.1:8765 |
+| Task 2 — Crop Diversity | http://127.0.0.1:8766 |
+| Task 3 — Dominant Crop | http://127.0.0.1:8767 |
 
 ---
 
-## Step 3 — View the Map
+## 📁 Project Structure
 
-The browser will open automatically at:
-
-http://127.0.0.1:8765/
-
-### Example Output
-
-![Map View](images/map.png)
-
----
-
-## What Happens Internally
-
-### Tile Generation
-
-Starlet builds tiles into:
-
-datasets/<dataset_name>/mvt/{z}/{x}/{y}.mvt
-
-### Server Endpoints
-
-| Endpoint | Purpose |
-|--------|--------|
-| / | Serves map.html |
-| /config.json | Provides dataset + bbox + zoom |
-| /datasets/.../*.mvt | Serves vector tiles |
-
----
-
-## Step 4 — Style the Map
-
-The default map will appear unstyled (gray polygons).
-
-To make it informative:
-1. Open [map.html](map/html)
-2. Insert styling code into the LLM styling block  
-3. Use the prompt in [prompt_styling.txt](prompt_styling.txt) to generate styling  
-
-### Example Styled Output
-
-![Styled Map](images/stylized_map.png)
-
-
-
----
-
-## Example Styling Block (Generated by LLM)
-
-```javascript
-const palette = [
-  '#1f78b4',
-  '#33a02c',
-  '#e31a1c',
-  '#ff7f00',
-  '#6a3d9a',
-  '#b15928',
-  '#a6cee3',
-  '#b2df8a',
-  '#fb9a99',
-  '#fdbf6f',
-  '#cab2d6',
-  '#ffff99'
-];
-
-const categoryColorMap = new Map();
-let thematicMapRef = null;
-let thematicSourceIdRef = null;
-let thematicSourceLayerRef = null;
-let refreshScheduled = false;
-
-function getCategory(properties) {
-  const raw = properties?.dominant_vegetation;
-  if (raw === null || raw === undefined) return "Unknown";
-
-  const value = String(raw).trim();
-  if (!value || /^unknown$/i.test(value) || /^null$/i.test(value) || /^n\/a$/i.test(value)) {
-    return "Unknown";
-  }
-  return value;
-}
-
-function getColorForCategory(category) {
-  if (category === "Unknown") return "#9e9e9e";
-
-  if (!categoryColorMap.has(category)) {
-    categoryColorMap.set(category, palette[categoryColorMap.size % palette.length]);
-  }
-  return categoryColorMap.get(category);
-}
-
-function getOrderedCategories() {
-  const categories = Array.from(seenLegendValues);
-  const known = categories
-    .filter(c => c !== "Unknown")
-    .sort((a, b) => a.localeCompare(b));
-  return seenLegendValues.has("Unknown") ? [...known, "Unknown"] : known;
-}
-
-function updateLegend() {
-  const legendEl = document.getElementById("legend");
-  if (!legendEl) return;
-
-  const ordered = getOrderedCategories();
-
-  if (ordered.length === 0) {
-    legendEl.innerHTML = `
-      <h4>Legend</h4>
-      <div style="font-size:11px;color:#666;">Waiting for features…</div>
-    `;
-    return;
-  }
-
-  legendEl.innerHTML = `
-    <h4>Legend</h4>
-    ${ordered.map(category => `
-      <div class="legend-row">
-        <span class="legend-swatch" style="background:${getColorForCategory(category)}; opacity:0.6;"></span>
-        <span>${category}</span>
-      </div>
-    `).join("")}
-  `;
-}
-
-function buildFillColorExpression() {
-  const ordered = getOrderedCategories();
-  const expr = ["match", ["coalesce", ["get", "dominant_vegetation"], "Unknown"]];
-
-  for (const category of ordered) {
-    if (category === "Unknown") continue;
-    expr.push(category, getColorForCategory(category));
-  }
-
-  expr.push("Unknown", "#9e9e9e");
-  expr.push("#cccccc");
-  return expr;
-}
-
-function collectVisibleCategories() {
-  if (!thematicMapRef || !thematicMapRef.getLayer("theme-fill")) return false;
-
-  const features = thematicMapRef.queryRenderedFeatures({ layers: ["theme-fill"] });
-  let changed = false;
-
-  for (const feature of features) {
-    const props = feature.properties || {};
-    const category = getCategory(props);
-    if (!seenLegendValues.has(category)) {
-      seenLegendValues.add(category);
-      getColorForCategory(category);
-      changed = true;
-    }
-  }
-
-  return changed;
-}
-
-function applyDynamicColors() {
-  if (!thematicMapRef || !thematicMapRef.getLayer("theme-fill")) return;
-
-  thematicMapRef.setPaintProperty("theme-fill", "fill-color", buildFillColorExpression());
-  updateLegend();
-}
-
-function scheduleRefresh() {
-  if (refreshScheduled) return;
-  refreshScheduled = true;
-
-  requestAnimationFrame(() => {
-    refreshScheduled = false;
-    const changed = collectVisibleCategories();
-    if (changed) {
-      applyDynamicColors();
-    } else {
-      updateLegend();
-    }
-  });
-}
-
-function addThematicLayers(map, sourceId, sourceLayer) {
-  thematicMapRef = map;
-  thematicSourceIdRef = sourceId;
-  thematicSourceLayerRef = sourceLayer;
-
-  if (map.getLayer("theme-outline")) map.removeLayer("theme-outline");
-  if (map.getLayer("theme-fill")) map.removeLayer("theme-fill");
-
-  map.addLayer({
-    id: "theme-fill",
-    type: "fill",
-    source: sourceId,
-    "source-layer": sourceLayer,
-    paint: {
-      "fill-color": "#cccccc",
-      "fill-opacity": 0.6
-    }
-  });
-
-  map.addLayer({
-    id: "theme-outline",
-    type: "line",
-    source: sourceId,
-    "source-layer": sourceLayer,
-    paint: {
-      "line-color": "rgba(50,50,50,0.85)",
-      "line-width": 1
-    }
-  });
-
-  map.on("idle", scheduleRefresh);
-  map.on("moveend", scheduleRefresh);
-  map.on("zoomend", scheduleRefresh);
-
-  scheduleRefresh();
-}
+```
+starmap-watershed-competition/
+│
+├── prep.py                          # Data processing pipeline (GeoPandas)
+├── serve_map.py                     # Modified Starlet server (multi-port support)
+│
+├── task1.html                       # Task 1 map — gradient visualization
+├── task2.html                       # Task 2 map — categorical + per-class toggles
+├── task3.html                       # Task 3 map — dominant crop per watershed
+│
+├── task1_total_crop_area.geojson    # Generated: watershed crop totals
+├── task2_crop_diversity.geojson     # Generated: clipped crop polygons
+├── task3_dominant_crop.geojson      # Generated: dominant crop per watershed
+│
+├── riverside_watersheds_data.geojson   # Source: 25 watersheds
+├── riverside_crops_data.geojson        # Source: 16,110 crop polygons
+│
+└── datasets/                        # Auto-generated MVT tile pyramids
+    ├── Task1_CropArea/mvt/
+    ├── Task2_Diversity/mvt/
+    └── Task3_Dominant/mvt/
 ```
 
 ---
 
-## Common Issues
+## 🔬 Technical Details
 
-### Map shows nothing
-- Check tiles exist and the path is correct: datasets/<dataset>/mvt/  
-- Ensure dataset is not empty  
-- Check geometry validity  
+### Spatial Processing (`prep.py`)
+
+All spatial operations use **EPSG:3310 (California Albers)** — an equal-area CRS — to ensure accurate area calculations. Output is reprojected to **EPSG:4326 (WGS84)** for web compatibility.
+
+**Task 1 pipeline:**
+```
+watersheds ∩ crops → sum(area) per watershed → normalize 0–1 → crop_intensity field
+```
+
+**Task 2 pipeline:**
+```
+watersheds ∩ crops → clip polygons → retain class_name + subclass_name → output individual features
+```
+
+**Task 3 pipeline:**
+```
+watersheds ∩ crops → sum(area) by (watershed, class_name) → argmax per watershed → dominant_crop field
+```
+
+### Vector Tile Generation
+
+Starlet builds an MVT tile pyramid up to **zoom level 10** with 40 tiles per level. Each task's dataset is built independently and served on its own port.
+
+### Modified `serve_map.py`
+
+The original `serve_map.py` hardcoded port `8765` and only served `map.html`. Our modified version accepts:
+```bash
+python3 serve_map.py <geojson> <dataset_name> <port> <html_file>
+```
+This allows all three tasks to run simultaneously on different ports.
 
 ---
 
-### Many 404 tile requests
-This is normal if:
-- Requests fall outside dataset extent  
-- Zoom exceeds built level (default: 10)  
+## 🏆 Bonus Features Implemented
+
+- ✅ **Layer toggles** on all 3 maps (fill, boundaries, labels)
+- ✅ **Per-class filter switches** on Task 2 (isolate individual crop types)
+- ✅ **Hover tooltips** on all maps showing name, acreage, crop type, subclass
+- ✅ **Watershed labels** rendered directly on the map polygons
+- ✅ **Subclass-level detail** in Task 2 tooltips (36 unique subclasses)
+- ✅ **Multi-port serving** — all 3 maps run simultaneously
 
 ---
 
-Feel free to check errors and use LLM for help to resolve possible issues in your code.
+## 📸 Screenshots
 
+| Task 1 | Task 2 | Task 3 |
+|---|---|---|
+| Gradient by acreage | Categorical by crop class | Dominant crop per watershed |
+
+---
+
+## 📄 License
+
+MIT — built on top of the [StarMap Workshop Tutorial](https://github.com/tarlaun/starmap_workshop_tutorial) by tarlaun.
