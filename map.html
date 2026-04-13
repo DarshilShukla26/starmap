@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Starlet Workshop Map (MapLibre)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; font-family: Arial, sans-serif; }
+    #map { width: 100%; height: 100%; }
+    #panel {
+      position: absolute; top: 12px; left: 12px; z-index: 10;
+      background: rgba(255,255,255,0.96); padding: 12px 14px;
+      border-radius: 10px; box-shadow: 0 2px 12px rgba(0,0,0,0.18);
+      max-width: 380px; font-size: 13px; line-height: 1.45;
+    }
+    #panel h3 { margin: 0 0 4px; font-size: 14px; color: #1a4a7a; }
+    #panel p { margin: 0 0 8px; color: #555; font-size: 12px; }
+    #status { font-size: 11px; color: #666; margin-top: 6px; white-space: pre-line; }
+    #legend { margin-top: 10px; max-height: 220px; overflow-y: auto; }
+    #legend h4 { margin: 0 0 6px; font-size: 12px; color: #333; }
+    .legend-row { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; font-size: 11px; color: #444; }
+    .legend-swatch { flex-shrink: 0; width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.2); }
+    #heatmap-legend { margin-top: 10px; display: none; }
+    #heatmap-legend h4 { margin: 0 0 6px; font-size: 12px; color: #333; }
+    .heatmap-gradient {
+      width: 100%; height: 14px; border-radius: 4px;
+      background: linear-gradient(to right, #000080, #0000ff, #00ffff, #00ff00, #ffff00, #ff0000);
+    }
+    .heatmap-labels { display: flex; justify-content: space-between; font-size: 10px; color: #666; margin-top: 3px; }
+    #mode-toggle {
+      margin-top: 10px; width: 100%; padding: 7px 0;
+      background: #1a4a7a; color: #fff; border: none;
+      border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 500;
+    }
+    #mode-toggle:hover { background: #15396a; }
+    #tooltip {
+      position: absolute; z-index: 20; pointer-events: none;
+      background: rgba(255,255,255,0.96); border: 1px solid #ccc;
+      border-radius: 6px; padding: 7px 10px; font-size: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15); display: none;
+      max-width: 260px; line-height: 1.5;
+    }
+    #tooltip strong { color: #1a4a7a; }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <h3 id="title">Dataset</h3>
+    <p id="subtitle">Vector tiles served by Starlet</p>
+    <div id="status">Loading configuration…</div>
+    <button id="mode-toggle">Switch to Heatmap Mode</button>
+    <div id="legend">
+      <h4>Legend</h4>
+      <div class="legend-row">
+        <span class="legend-swatch" style="background:rgba(0,0,0,0.12);"></span>
+        <span>Loading…</span>
+      </div>
+    </div>
+    <div id="heatmap-legend">
+      <h4>Park Area Weight</h4>
+      <div class="heatmap-gradient"></div>
+      <div class="heatmap-labels"><span>Small parks</span><span>Large parks</span></div>
+    </div>
+  </div>
+
+  <div id="map"></div>
+  <div id="tooltip"></div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script type="module">
+    import Pbf from "https://esm.sh/pbf@4.0.1";
+    import { VectorTile } from "https://esm.sh/@mapbox/vector-tile@2.0.4";
+
+    function buildTileUrl(dataset) {
+      return `${window.location.origin}/datasets/${dataset}/mvt/{z}/{x}/{y}.mvt`;
+    }
+
+    const PROBE_ZOOMS = [8, 7, 6, 5, 4, 3, 2, 1, 0];
+    const seenLegendValues = new Set();
+    let currentSourceLayer = null;
+    let thematicMapRef = null;
+    let refreshScheduled = false;
+    let currentMode = "polygon";
+
+    // ── Palette & color mapping ──────────────────────────────────
+    const palette = [
+      '#1f78b4','#33a02c','#e31a1c','#ff7f00','#6a3d9a',
+      '#b15928','#a6cee3','#b2df8a','#fb9a99','#fdbf6f',
+      '#cab2d6','#ffff99'
+    ];
+    const categoryColorMap = new Map();
+
+    function getCategory(properties) {
+      const raw = properties?.dominant_vegetation;
+      if (raw === null || raw === undefined) return "Unknown";
+      const value = String(raw).trim();
+      if (!value || /^unknown$/i.test(value) || /^null$/i.test(value) || /^n\/a$/i.test(value)) return "Unknown";
+      return value;
+    }
+
+    function getColorForCategory(category) {
+      if (category === "Unknown") return "#9e9e9e";
+      if (!categoryColorMap.has(category)) {
+        categoryColorMap.set(category, palette[categoryColorMap.size % palette.length]);
+      }
+      return categoryColorMap.get(category);
+    }
+
+    function getOrderedCategories() {
+      const known = Array.from(seenLegendValues).filter(c => c !== "Unknown").sort((a, b) => a.localeCompare(b));
+      return seenLegendValues.has("Unknown") ? [...known, "Unknown"] : known;
+    }
+
+    function updatePolygonLegend() {
+      const legendEl = document.getElementById("legend");
+      if (!legendEl) return;
+      const ordered = getOrderedCategories();
+      if (ordered.length === 0) {
+        legendEl.innerHTML = `<h4>Legend</h4><div style="font-size:11px;color:#666;">Waiting for features…</div>`;
+        return;
+      }
+      legendEl.innerHTML = `
+        <h4>Dominant Vegetation</h4>
+        ${ordered.map(cat => `
+          <div class="legend-row">
+            <span class="legend-swatch" style="background:${getColorForCategory(cat)};opacity:0.8;"></span>
+            <span>${cat}</span>
+          </div>
+        `).join("")}
+      `;
+    }
+
+    function buildFillColorExpression() {
+      const ordered = getOrderedCategories();
+      const expr = ["match", ["coalesce", ["get", "dominant_vegetation"], "Unknown"]];
+      for (const cat of ordered) {
+        if (cat !== "Unknown") expr.push(cat, getColorForCategory(cat));
+      }
+      expr.push("Unknown", "#9e9e9e");
+      expr.push("#cccccc");
+      return expr;
+    }
+
+    function collectVisibleCategories() {
+      if (!thematicMapRef || !thematicMapRef.getLayer("theme-fill")) return false;
+      const features = thematicMapRef.queryRenderedFeatures({ layers: ["theme-fill"] });
+      let changed = false;
+      for (const f of features) {
+        const cat = getCategory(f.properties || {});
+        if (!seenLegendValues.has(cat)) { seenLegendValues.add(cat); getColorForCategory(cat); changed = true; }
+      }
+      return changed;
+    }
+
+    function applyDynamicColors() {
+      if (!thematicMapRef || !thematicMapRef.getLayer("theme-fill")) return;
+      thematicMapRef.setPaintProperty("theme-fill", "fill-color", buildFillColorExpression());
+      updatePolygonLegend();
+    }
+
+    function scheduleRefresh() {
+      if (refreshScheduled || currentMode !== "polygon") return;
+      refreshScheduled = true;
+      requestAnimationFrame(() => {
+        refreshScheduled = false;
+        if (collectVisibleCategories()) applyDynamicColors(); else updatePolygonLegend();
+      });
+    }
+
+    // ── Layer management ─────────────────────────────────────────
+    function addPolygonLayers(map, sourceId, sourceLayer) {
+      ["theme-heatmap", "theme-outline", "theme-fill"].forEach(id => { if (map.getLayer(id)) map.removeLayer(id); });
+      map.addLayer({ id: "theme-fill", type: "fill", source: sourceId, "source-layer": sourceLayer,
+        paint: { "fill-color": "#cccccc", "fill-opacity": 0.6 } });
+      map.addLayer({ id: "theme-outline", type: "line", source: sourceId, "source-layer": sourceLayer,
+        paint: { "line-color": "rgba(50,50,50,0.85)", "line-width": 1 } });
+      document.getElementById("legend").style.display = "block";
+      document.getElementById("heatmap-legend").style.display = "none";
+      document.getElementById("mode-toggle").textContent = "Switch to Heatmap Mode";
+      scheduleRefresh();
+    }
+
+    function addHeatmapLayer(map, sourceId, sourceLayer) {
+      ["theme-fill", "theme-outline", "theme-heatmap"].forEach(id => { if (map.getLayer(id)) map.removeLayer(id); });
+      map.addLayer({
+        id: "theme-heatmap", type: "heatmap", source: sourceId, "source-layer": sourceLayer, maxzoom: 15,
+        paint: {
+          "heatmap-weight": ["coalesce", ["get", "area_weight"], 0.1],
+          "heatmap-intensity": ["interpolate", ["linear"], ["zoom"], 0, 0.4, 10, 2],
+          "heatmap-radius":   ["interpolate", ["linear"], ["zoom"], 0, 8, 10, 30],
+          "heatmap-opacity":  ["interpolate", ["linear"], ["zoom"], 7, 0.9, 13, 0.6],
+          "heatmap-color": [
+            "interpolate", ["linear"], ["heatmap-density"],
+            0,   "rgba(0,0,128,0)",
+            0.2, "rgba(0,0,255,0.6)",
+            0.4, "rgba(0,255,255,0.7)",
+            0.6, "rgba(0,255,0,0.8)",
+            0.8, "rgba(255,255,0,0.9)",
+            1,   "rgba(255,0,0,1)"
+          ]
+        }
+      });
+      document.getElementById("legend").style.display = "none";
+      document.getElementById("heatmap-legend").style.display = "block";
+      document.getElementById("mode-toggle").textContent = "Switch to Polygon Mode";
+    }
+
+    function toggleMode(map, sourceId, sourceLayer) {
+      currentMode = currentMode === "polygon" ? "heatmap" : "polygon";
+      if (currentMode === "heatmap") addHeatmapLayer(map, sourceId, sourceLayer);
+      else addPolygonLayers(map, sourceId, sourceLayer);
+    }
+
+    // ── Tile / source-layer discovery ────────────────────────────
+    function lonLatToTile(lon, lat, z) {
+      const x = Math.floor(((lon + 180) / 360) * Math.pow(2, z));
+      const latRad = lat * Math.PI / 180;
+      const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * Math.pow(2, z));
+      return { x, y };
+    }
+
+    function fillTileUrl(t, z, x, y) { return t.replace("{z}", z).replace("{x}", x).replace("{y}", y); }
+
+    function pickBestLayerName(names, dataset) {
+      if (!names.length) return null;
+      if (names.includes("default")) return "default";
+      if (dataset && names.includes(dataset)) return dataset;
+      if (names.includes("layer0")) return "layer0";
+      return names[0];
+    }
+
+    async function fetchTileLayerNames(url) {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`Tile fetch failed (${r.status})`);
+      const buf = await r.arrayBuffer();
+      const tile = new VectorTile(new Pbf(new Uint8Array(buf)));
+      return Object.keys(tile.layers || {});
+    }
+
+    async function detectSourceLayer(dataset, bbox, template, maxZoom) {
+      const lon = bbox ? (bbox[0] + bbox[2]) / 2 : -117.37;
+      const lat = bbox ? (bbox[1] + bbox[3]) / 2 : 33.95;
+      const zooms = PROBE_ZOOMS.filter(z => z <= maxZoom);
+      if (!zooms.length) zooms.push(Math.min(maxZoom, 8));
+      const attempts = [];
+      for (const z of zooms) {
+        const { x, y } = lonLatToTile(lon, lat, z);
+        try {
+          const names = await fetchTileLayerNames(fillTileUrl(template, z, x, y));
+          if (names.length) return { sourceLayer: pickBestLayerName(names, dataset), layerNames: names, probeZ: z };
+          attempts.push(`z${z}: no layers`);
+        } catch (e) { attempts.push(`z${z}: ${e.message}`); }
+      }
+      throw new Error("Could not detect source-layer.\n" + attempts.join("\n"));
+    }
+
+    // ── Main ─────────────────────────────────────────────────────
+    async function main() {
+      const statusEl  = document.getElementById("status");
+      const titleEl   = document.getElementById("title");
+      const tooltipEl = document.getElementById("tooltip");
+
+      const cfg = await fetch("./config.json");
+      if (!cfg.ok) throw new Error(`Cannot load config.json (${cfg.status})`);
+      const config = await cfg.json();
+      const { dataset, bbox, max_zoom: maxZoom = 10 } = config;
+      if (!dataset) throw new Error("config.json missing 'dataset'");
+
+      titleEl.textContent = dataset;
+      const tileUrlTemplate = buildTileUrl(dataset);
+      statusEl.textContent = `Loading…\nDataset: ${dataset}`;
+
+      const map = new maplibregl.Map({
+        container: "map",
+        style: {
+          version: 8,
+          sources: { osm: { type: "raster", tileSize: 256,
+            attribution: "&copy; OpenStreetMap contributors",
+            tiles: ["https://a.tile.openstreetmap.org/{z}/{x}/{y}.png",
+                    "https://b.tile.openstreetmap.org/{z}/{x}/{y}.png",
+                    "https://c.tile.openstreetmap.org/{z}/{x}/{y}.png"] } },
+          layers: [{ id: "osm-base", type: "raster", source: "osm" }]
+        },
+        center: [-117.37, 33.95], zoom: 10, maxZoom
+      });
+
+      map.addControl(new maplibregl.NavigationControl(), "top-right");
+
+      const detected = await detectSourceLayer(dataset, bbox, tileUrlTemplate, maxZoom);
+      currentSourceLayer = detected.sourceLayer;
+      thematicMapRef = map;
+      statusEl.textContent = `Ready. Source-layer: ${currentSourceLayer}`;
+
+      map.on("load", () => {
+        map.addSource("dataset-source", { type: "vector", tiles: [tileUrlTemplate], minzoom: 0, maxzoom: maxZoom });
+        addPolygonLayers(map, "dataset-source", currentSourceLayer);
+
+        if (bbox && bbox.length === 4) {
+          map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]],
+            { padding: { top: 40, bottom: 40, left: 400, right: 40 }, maxZoom, duration: 300 });
+        }
+
+        document.getElementById("mode-toggle").addEventListener("click", () => {
+          toggleMode(map, "dataset-source", currentSourceLayer);
+        });
+
+        map.on("idle",    scheduleRefresh);
+        map.on("moveend", scheduleRefresh);
+        map.on("zoomend", scheduleRefresh);
+
+        map.on("mousemove", "theme-fill", e => {
+          const f = e.features && e.features[0];
+          if (!f) { tooltipEl.style.display = "none"; map.getCanvas().style.cursor = ""; return; }
+          const props = f.properties || {};
+          const name = props.PARK_NAME || props.park_name || props.NAME || props.name || "Feature";
+          tooltipEl.innerHTML = `<strong>${name}</strong><br>Vegetation: ${getCategory(props)}`;
+          tooltipEl.style.display = "block";
+          tooltipEl.style.left = (e.point.x + 14) + "px";
+          tooltipEl.style.top  = (e.point.y + 14) + "px";
+          map.getCanvas().style.cursor = "pointer";
+        });
+        map.on("mouseleave", "theme-fill", () => {
+          tooltipEl.style.display = "none";
+          map.getCanvas().style.cursor = "";
+        });
+      });
+
+      map.on("error", err => console.error(err));
+    }
+
+    main().catch(err => {
+      console.error(err);
+      document.getElementById("status").textContent = "Failed.\n" + err.message;
+    });
+  </script>
+</body>
+</html>
